@@ -57,3 +57,11 @@ def test_recall_is_empty_for_short_queries(tmp_path):
     store.journal("something")
     assert store.recall("a b") == []
     store.close()
+
+
+def test_usage_records_and_sums_today(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.record_usage("glm-5.3-flash", 100, 50, 0.00006)
+    store.record_usage("glm-5.3-flash", 100, 50, 0.00004)
+    assert abs(store.spend_today() - 0.0001) < 1e-9
+    store.close()

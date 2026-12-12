@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS: list[str] = [
     """
@@ -78,6 +78,19 @@ MIGRATIONS: list[str] = [
         INSERT INTO journal_fts(journal_fts, rowid, text) VALUES('delete', old.id, old.text);
         INSERT INTO journal_fts(rowid, text) VALUES (new.id, new.text);
     END;
+    """,
+    # v3: per-turn spend, so quota is observable and capped
+    """
+    CREATE TABLE IF NOT EXISTS usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cost REAL NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'lane'
+    );
+    CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage(ts);
     """,
 ]
 
@@ -195,6 +208,32 @@ class Store:
             "SELECT id, goal, status, next_step FROM tasks WHERE status='open' ORDER BY id"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # usage ----------------------------------------------------------------
+    def record_usage(
+        self,
+        model: str,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        cost: float = 0.0,
+        source: str = "lane",
+    ) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO usage(ts, model, input_tokens, output_tokens, cost, source) "
+                "VALUES (?,?,?,?,?,?)",
+                (time.time(), model, input_tokens, output_tokens, cost, source),
+            )
+
+    def spend_since(self, since: float) -> float:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(cost), 0) AS total FROM usage WHERE ts >= ?", (since,)
+        ).fetchone()
+        return float(row["total"])
+
+    def spend_today(self) -> float:
+        start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        return self.spend_since(start)
 
     # meta -----------------------------------------------------------------
     def set_meta(self, key: str, value: str) -> None:

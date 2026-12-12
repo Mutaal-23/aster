@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 
 from .editor import edit
 from .events import EventBus
-from .lanes import FakeLane, Lane, LaneError
+from .lanes import BRAIN_MODEL, FREE_FALLBACK, PAID_FALLBACK, PRICES, FakeLane, Lane, LaneError
 from .prompt import PromptContext, build_messages, system_block
 from .reflex import Reflex, classify, length_budget
 from .state import Mood, StateEngine
@@ -44,6 +45,7 @@ class Engine:
         self.scene = scene
         self.gate = gate
         self.pending: dict[str, str] = {}
+        self.daily_cap = float(os.environ.get("ASTER_DAILY_CAP_USD", "0.10"))
 
     # state persistence -----------------------------------------------------
     def _load_state(self) -> StateEngine:
@@ -88,11 +90,13 @@ class Engine:
         self.store.add_message(session_id, "user", text)
         self.bus.emit("turn.status", session_id, stage="thinking", mode=reflex.mode)
 
+        self._guard_spend()
+        self._select_model(reflex.mode, length_budget(text, self.state.mood.willingness))
         model = "error"
         raw = ""
         first_token_ms: int | None = None
         try:
-            if hasattr(self.lane, "stream"):
+            if hasattr(self.lane, "stream") and getattr(self.lane, "streams", True):
                 chunks: list[str] = []
                 for delta in self.lane.stream(  # type: ignore[attr-defined]
                     system=system,
@@ -106,6 +110,7 @@ class Engine:
                     self.bus.emit("turn.token", session_id, text=delta)
                 raw = "".join(chunks).strip()
                 model = getattr(self.lane, "voice_model", "stream")
+                self._record_estimate(system, messages, raw, model)
                 if not raw:
                     # the model spent its budget thinking and emitted nothing
                     self.store.log("miss", "empty stream, retrying once")
@@ -124,6 +129,7 @@ class Engine:
                     mode=reflex.mode,
                 )
                 raw, model = result.text, result.model
+                self._record_usage(result)
         except LaneError as exc:
             self.store.log("lane_error", str(exc)[:200])
             raw, model = "…my connection just dropped. Say that again?", "error"
@@ -151,6 +157,52 @@ class Engine:
             first_token_ms=first_token_ms,
         )
         return TurnResult(edited.text, reflex.mode, model, edited.reasons, latency_ms)
+
+    # spend guard -----------------------------------------------------------
+    def _guard_spend(self) -> None:
+        """Past the daily cap, the free lane is the only lane."""
+        spent = self.store.spend_today()
+        if spent >= self.daily_cap and hasattr(self.lane, "force_model"):
+            if getattr(self.lane, "voice_model", "") != FREE_FALLBACK:
+                self.lane.force_model(FREE_FALLBACK)
+                self.store.log("cost", f"cap hit ({spent:.4f}), forcing {FREE_FALLBACK}")
+
+    def _select_model(self, mode: str, budget: int) -> None:
+        """Free lane for chat, paid only where it pays for itself.
+
+        Measured: short free turns cost 0 and take ~2 s; long answers and
+        reasoning on the free model take 6-10 s because it thinks first.
+        """
+        if not hasattr(self.lane, "force_model"):
+            return
+        if mode == "think":
+            self.lane.force_model(BRAIN_MODEL)
+        elif budget >= 150:
+            self.lane.force_model(PAID_FALLBACK)
+        else:
+            self.lane.force_model(FREE_FALLBACK)
+
+    def _record_estimate(self, system: str, messages: list[dict], output: str, model: str) -> None:
+        """Streamed turns carry no usage block, so estimate from characters."""
+        prices = PRICES.get(model)
+        if not prices:
+            return
+        prompt_chars = len(system) + sum(len(m.get("content", "")) for m in messages)
+        tin, tout = prompt_chars // 4, max(1, len(output) // 4)
+        cost = (tin * prices[0] + tout * prices[1]) / 1_000_000
+        self.store.record_usage(model, tin, tout, cost, source="estimate")
+
+    def _record_usage(self, result) -> None:
+        usage = getattr(result, "usage", {}) or {}
+        oc = usage.get("opencode") or {}
+        cost = float(oc.get("list_cost") or usage.get("cost") or 0.0)
+        tokens = oc.get("tokens") or {}
+        self.store.record_usage(
+            model=getattr(result, "model", "unknown"),
+            input_tokens=int(tokens.get("input") or usage.get("prompt_tokens") or 0),
+            output_tokens=int(tokens.get("output") or usage.get("completion_tokens") or 0),
+            cost=cost,
+        )
 
     # tools -----------------------------------------------------------------
     def _maybe_tool(self, raw: str, session_id: str, mode: str, user_text: str) -> str:

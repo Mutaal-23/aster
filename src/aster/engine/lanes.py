@@ -17,8 +17,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-VOICE_MODEL = "glm-5.3-flash"
-FREE_FALLBACK = "subq-savant-1.4-free"
+VOICE_MODEL = "subq-savant-1.4-free"
+PAID_FALLBACK = "glm-5.3-flash"
+FREE_FALLBACK = VOICE_MODEL
+# USD per million tokens (input, output) — used only to estimate streamed turns
+PRICES = {
+    "glm-5.3-flash": (0.15, 0.50),
+    "deepseek-v4.1-flash": (0.15, 0.60),
+    "minimax-m3.1-flash": (0.15, 0.60),
+}
 BRAIN_MODEL = "deepseek-v4.1-flash"
 DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
 ENV_FILE = Path.home() / ".config" / "aster" / "env"
@@ -140,6 +147,8 @@ class HTTPLane:
         self.transport = transport or _urllib_transport(
             base_url, api_key, timeout, self.session_id
         )
+        self.voice_model = voice_model
+        self.streams = "subq" not in voice_model
         self.stream_transport = stream_transport or (
             _urllib_stream(base_url, api_key, timeout, self.session_id) if transport is None else None
         )
@@ -159,6 +168,11 @@ class HTTPLane:
             mode=mode,
             usage=data.get("usage") or {},
         )
+
+    def force_model(self, name: str) -> None:
+        """Used by the spend guard: no key, no choice."""
+        self.voice_model = name
+        self.streams = "subq" not in name
 
     def _payload(
         self, system: str, messages: list[dict[str, str]], max_words: int, mode: str

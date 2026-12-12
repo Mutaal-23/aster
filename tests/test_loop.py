@@ -112,3 +112,52 @@ def test_approve_runs_the_bound_tool(tmp_path):
     assert result is not None
     assert store.facts().get("editor") == "nvim"
     store.close()
+
+
+class PaidLane:
+    def __init__(self, model="glm-5.3-flash"):
+        self.voice_model = model
+        self.forced = []
+
+    def force_model(self, name):
+        self.forced.append(name)
+        self.voice_model = name
+
+    def reply(self, *, system, messages, max_words, mode="say"):
+        from aster.engine.lanes import LaneResult
+
+        return LaneResult(text="ok", model=self.voice_model,
+                          usage={"opencode": {"list_cost": 0.0002, "tokens": {"input": 50, "output": 10}}})
+
+
+def test_daily_cap_forces_the_free_lane(tmp_path):
+    from aster.engine.lanes import FREE_FALLBACK
+
+    store = Store(tmp_path / "aster.db")
+    lane = PaidLane()
+    engine = Engine(store=store, lane=lane)
+    engine.daily_cap = 0.0
+    engine.respond("hey")
+    assert lane.forced and lane.voice_model == FREE_FALLBACK
+    store.close()
+
+
+def test_usage_is_recorded_per_turn(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    engine = Engine(store=store, lane=PaidLane())
+    engine.respond("hey")
+    assert store.spend_today() > 0
+    store.close()
+
+
+def test_model_selection_is_cost_aware(tmp_path):
+    from aster.engine.lanes import BRAIN_MODEL, FREE_FALLBACK, PAID_FALLBACK
+
+    lane = PaidLane()
+    engine = Engine(store=Store(tmp_path / "aster.db"), lane=lane)
+    engine._select_model("say", 70)
+    assert lane.voice_model == FREE_FALLBACK
+    engine._select_model("say", 260)
+    assert lane.voice_model == PAID_FALLBACK
+    engine._select_model("think", 70)
+    assert lane.voice_model == BRAIN_MODEL

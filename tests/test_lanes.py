@@ -117,3 +117,15 @@ def test_stream_ignores_bad_lines():
     lines = ["nonsense", "data: {broken", 'data: {"choices":[{"delta":{"content":"ok"}}]}']
     lane = HTTPLane(api_key="k", transport=lambda p: completion(), stream_transport=lambda p: iter(lines))
     assert "".join(lane.stream(system="s", messages=[], max_words=20)) == "ok"
+
+
+def test_subq_does_not_stream_content():
+    lane = HTTPLane(api_key="k", voice_model="subq-savant-1.4-free", transport=lambda p: completion())
+    assert lane.streams is False
+    assert HTTPLane(api_key="k", voice_model="glm-5.3-flash", transport=lambda p: completion()).streams
+
+
+def test_force_model_drops_paid_lane():
+    lane = HTTPLane(api_key="k", voice_model="glm-5.3-flash", transport=lambda p: completion())
+    lane.force_model("subq-savant-1.4-free")
+    assert lane.voice_model == "subq-savant-1.4-free" and lane.streams is False

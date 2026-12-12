@@ -179,3 +179,15 @@ is low, ~70 for chat, ~260 when the owner asks for ideas, an explanation or a
 plan. The prompt states the same rule so the model does not pad or truncate.
 Measured after the change: "hey" → 5 words, "got any ideas for a rag demo
 project" → 226 words, both without clamping artefacts.
+
+**D-028 — Cost-aware routing, measured per turn.**
+`subq-savant-1.4-free` is free and fast (~2 s) **only when not streamed**: its SSE
+carries reasoning but no content, which produced empty replies. So the free lane
+never streams. Measured cost of a paid long turn with the full persona block:
+~$0.00036; short free turns cost $0.00. Routing:
+- chat (`say`, budget < 150): free lane, non-stream, ~2-3 s
+- long answers (budget >= 150): `glm-5.3-flash`, ~4-6 s, ~$0.0004
+- reasoning (`think`): `deepseek-v4.1-flash`
+Every turn writes a `usage` row (real `list_cost` when reported, character-based
+estimate for streamed turns). `ASTER_DAILY_CAP_USD` (default 0.10) forces the
+free lane once the day's spend is reached.
