@@ -13,6 +13,7 @@ from .prompt import PromptContext, build_messages, system_block
 from .reflex import Reflex, classify, length_budget
 from .state import Mood, StateEngine
 from .store import Store
+from .toolcall import parse_tool_call, strip_tool_call
 
 
 @dataclass
@@ -33,6 +34,7 @@ class Engine:
         state: StateEngine | None = None,
         persona_block: str = "",
         scene: str = "",
+        gate=None,
     ) -> None:
         self.store = store
         self.bus = bus or EventBus()
@@ -40,6 +42,8 @@ class Engine:
         self.state = state or self._load_state()
         self.persona_block = persona_block
         self.scene = scene
+        self.gate = gate
+        self.pending: dict[str, str] = {}
 
     # state persistence -----------------------------------------------------
     def _load_state(self) -> StateEngine:
@@ -68,6 +72,7 @@ class Engine:
             recall=self.store.recall(text),
             scene=self.scene,
             max_words=max_words,
+            tools=self.gate.describe() if self.gate else [],
         )
         history = self.store.recent_messages(session_id, limit=8)
         return reflex, system_block(ctx), build_messages(history, text)
@@ -123,6 +128,8 @@ class Engine:
             self.store.log("lane_error", str(exc)[:200])
             raw, model = "…my connection just dropped. Say that again?", "error"
 
+        raw = self._maybe_tool(raw, session_id, reflex.mode, text)
+
         edited = edit(raw, max_words=length_budget(text, self.state.mood.willingness))
         if edited.reasons:
             self.store.log("edit", ",".join(edited.reasons))
@@ -144,6 +151,74 @@ class Engine:
             first_token_ms=first_token_ms,
         )
         return TurnResult(edited.text, reflex.mode, model, edited.reasons, latency_ms)
+
+    # tools -----------------------------------------------------------------
+    def _maybe_tool(self, raw: str, session_id: str, mode: str, user_text: str) -> str:
+        """One tool round. Errors go back to the model; approvals stop the turn."""
+        if self.gate is None or not raw:
+            return raw
+        call = parse_tool_call(raw)
+        if call is None:
+            return raw
+        result = self.gate.call(call.name, call.args, session_id=session_id)
+        if result.get("status") == "pending":
+            approval_id = result["approval_id"]
+            self.pending[approval_id] = session_id
+            self.bus.emit(
+                "approval.requested", session_id, tool=call.name, approval_id=approval_id
+            )
+            self.store.log("approval", f"waiting {call.name}")
+            return f"I need your okay for {call.name}. Approval {approval_id}."
+        self.store.log("tool", f"{call.name} -> {result.get('status')}")
+        observation = str(result.get("result") if result.get("status") == "ok" else result.get("error"))
+        messages = [
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": raw[:400]},
+            {"role": "user", "content": f"[tool result] {observation[:800]}"},
+        ]
+        try:
+            follow = self.lane.reply(
+                system="Answer in your own voice using the tool result. No tool calls now.",
+                messages=messages,
+                max_words=length_budget(user_text, self.state.mood.willingness),
+                mode=mode,
+            )
+            return follow.text or raw
+        except LaneError:
+            return raw
+
+    def approve(self, approval_id: str) -> TurnResult | None:
+        """Owner said yes: run the bound tool and let her continue."""
+        if self.gate is None:
+            return None
+        record = self.gate.resolve(approval_id, approve=True)
+        session_id = self.pending.pop(approval_id, "main")
+        result = self.gate.call(record["tool"], record["args"], session_id=session_id,
+                                approval_id=approval_id)
+        observation = str(result.get("result") if result.get("status") == "ok" else result.get("error"))
+        started = time.perf_counter()
+        try:
+            follow = self.lane.reply(
+                system="Answer in your own voice using the tool result. Be brief.",
+                messages=[{"role": "user", "content": f"[tool result] {observation[:800]}"}],
+                max_words=80,
+                mode="say",
+            )
+            raw = follow.text
+        except LaneError:
+            raw = f"Done. {observation[:200]}"
+        edited = edit(raw, max_words=120)
+        self.store.add_message(session_id, "assistant", edited.text, model="tool")
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        self.bus.emit("turn.ended", session_id, text=edited.text, model="tool",
+                      mode="say", latency_ms=latency_ms)
+        return TurnResult(edited.text, "say", "tool", edited.reasons, latency_ms)
+
+    def deny(self, approval_id: str) -> None:
+        if self.gate is None:
+            return
+        self.gate.resolve(approval_id, approve=False)
+        self.pending.pop(approval_id, None)
 
     # initiative ------------------------------------------------------------
     def initiate(self, session_id: str = "main") -> TurnResult | None:

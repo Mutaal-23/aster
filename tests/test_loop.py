@@ -60,3 +60,55 @@ def test_initiative_speaks_when_a_task_is_open(tmp_path):
     rows = engine.store.recent_messages("main")
     assert rows[-1]["role"] == "assistant"
     assert "migration" in rows[-1]["text"]
+
+
+class SequenceLane:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def reply(self, *, system, messages, max_words, mode="say"):
+        from aster.engine.lanes import LaneResult
+
+        self.calls += 1
+        text = self.replies.pop(0) if self.replies else "…"
+        return LaneResult(text=text, model="seq", mode=mode)
+
+
+def test_tool_round_runs_and_feeds_result_back(tmp_path):
+    from aster.engine.tools import build_gate
+
+    store = Store(tmp_path / "aster.db")
+    lane = SequenceLane(['{"tool": "system.status", "args": {}}', "All systems fine."])
+    engine = Engine(store=store, lane=lane, gate=build_gate(store))
+    text = engine.respond("what's your status")
+    assert lane.calls == 2
+    assert text == "All systems fine."
+
+
+def test_approval_stops_the_turn(tmp_path):
+    from aster.engine.tools import build_gate
+
+    store = Store(tmp_path / "aster.db")
+    lane = SequenceLane(['{"tool": "memory.remember", "args": {"key": "editor", "value": "nvim"}}'])
+    engine = Engine(store=store, lane=lane, gate=build_gate(store))
+    text = engine.respond("remember my editor is nvim")
+    assert "okay" in text.lower()
+    assert engine.pending
+    store.close()
+
+
+def test_approve_runs_the_bound_tool(tmp_path):
+    from aster.engine.tools import build_gate
+
+    store = Store(tmp_path / "aster.db")
+    lane = SequenceLane(
+        ['{"tool": "memory.remember", "args": {"key": "editor", "value": "nvim"}}', "Saved."]
+    )
+    engine = Engine(store=store, lane=lane, gate=build_gate(store))
+    engine.respond("remember my editor is nvim")
+    approval_id = next(iter(engine.pending))
+    result = engine.approve(approval_id)
+    assert result is not None
+    assert store.facts().get("editor") == "nvim"
+    store.close()

@@ -47,3 +47,58 @@ def play_wav(data: bytes | None) -> threading.Thread | None:
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     return thread
+
+
+class Speaker:
+    """Streaming speech: clauses are queued as they arrive, spoken in order.
+
+    One worker thread, so synthesis never blocks the UI or the next token.
+    """
+
+    def __init__(self, synth, player=play_wav, min_chars: int = 18) -> None:
+        import queue
+
+        self.synth = synth
+        self.player = player
+        self.min_chars = min_chars
+        self.queue: "queue.Queue[str | None]" = queue.Queue()
+        self.buffer = ""
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    # producer ------------------------------------------------------------
+    def feed(self, delta: str) -> None:
+        self.buffer += delta
+        text = self.buffer
+        cut = max(text.rfind("."), text.rfind("!"), text.rfind("?"), text.rfind("…"))
+        if cut >= self.min_chars - 1:
+            clause, self.buffer = text[: cut + 1].strip(), text[cut + 1 :]
+            if clause:
+                self.queue.put(clause)
+
+    def flush(self) -> None:
+        rest = self.buffer.strip()
+        self.buffer = ""
+        if rest:
+            self.queue.put(rest)
+
+    def close(self) -> None:
+        self.flush()
+        self.queue.put(None)
+
+    def wait(self, timeout: float = 30.0) -> None:
+        self.thread.join(timeout)
+
+    # consumer ------------------------------------------------------------
+    def _loop(self) -> None:
+        from .text_tags import parse
+
+        while True:
+            clause = self.queue.get()
+            if clause is None:
+                return
+            try:
+                data = self.synth.synthesize(parse(clause))
+                self.player(data)
+            except Exception:  # voice is best-effort, never fatal
+                continue

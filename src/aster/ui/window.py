@@ -17,8 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..engine.audio import play_wav
-from ..engine.text_tags import parse
+from ..engine.audio import Speaker
 from ..engine.voice import PiperSynth
 from .avatar import Avatar
 from .worker import Bridge, TurnWorker
@@ -36,6 +35,8 @@ class Window(QWidget):
         self.last_activity = time.time()
         self.last_initiative = 0.0
         self._stream_open = False
+        self.pending_approval: str | None = None
+        self.speaker: Speaker | None = None
 
         self.setWindowTitle("Aster")
         self.resize(980, 620)
@@ -60,6 +61,10 @@ class Window(QWidget):
         self.input = QLineEdit()
         self.input.setPlaceholderText("say something…")
         self.send = QPushButton("Send")
+        self.approve_btn = QPushButton("Approve")
+        self.approve_btn.hide()
+        self.deny_btn = QPushButton("Deny")
+        self.deny_btn.hide()
 
         right = QVBoxLayout()
         right.setSpacing(10)
@@ -67,6 +72,8 @@ class Window(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.input, stretch=1)
         row.addWidget(self.send)
+        row.addWidget(self.approve_btn)
+        row.addWidget(self.deny_btn)
         right.addLayout(row)
 
         root = QHBoxLayout(self)
@@ -82,6 +89,9 @@ class Window(QWidget):
         self.bridge.started.connect(self._on_started)
         self.bridge.token.connect(self._on_token)
         self.bridge.ended.connect(self._on_ended)
+        self.bridge.approval.connect(self._on_approval)
+        self.approve_btn.clicked.connect(lambda: self._resolve_approval(True))
+        self.deny_btn.clicked.connect(lambda: self._resolve_approval(False))
 
         self.timer = QTimer(self)
         self.timer.setInterval(60_000)
@@ -110,6 +120,7 @@ class Window(QWidget):
         self._start_turn(text)
 
     def _start_turn(self, text: str) -> None:
+        self.speaker = Speaker(self.synth)
         self.worker = TurnWorker(self.engine, text, self)
         self.worker.failed.connect(self._on_failed)
         self.worker.finished.connect(self._on_worker_done)
@@ -128,6 +139,8 @@ class Window(QWidget):
         self.avatar.set_state("speaking")
         self.chat.moveCursor(self.chat.textCursor().MoveOperation.End)
         self.chat.insertPlainText(delta)
+        if self.speaker is not None:
+            self.speaker.feed(delta)
 
     def _on_ended(self, text: str, model: str) -> None:
         if self._stream_open:
@@ -137,7 +150,11 @@ class Window(QWidget):
             self._append("Maren", escape(text))
         self.avatar.set_mood(self.engine.state.mood.valence)
         self.avatar.set_state("idle")
-        self._speak(text)
+        if self.speaker is not None:
+            if not self._stream_open:
+                self.speaker.feed(text)
+            self.speaker.close()
+            self.speaker = None
 
     def _on_failed(self, message: str) -> None:
         self._append("Maren", f"…something broke: {escape(message)}")
@@ -148,16 +165,26 @@ class Window(QWidget):
         self.send.setEnabled(True)
         self.input.setFocus(Qt.OtherFocusReason)
 
-    # voice ----------------------------------------------------------------
-    def _speak(self, text: str) -> None:
-        def _run() -> None:
-            try:
-                data = self.synth.synthesize(parse(text))
-                play_wav(data)
-            except Exception:  # voice is optional; never break the chat
-                pass
+    # approvals ------------------------------------------------------------
+    def _on_approval(self, tool: str, approval_id: str) -> None:
+        self.pending_approval = approval_id
+        self._append("Maren", f"I need your okay for <b>{escape(tool)}</b>.", who="maren")
+        self.approve_btn.setText(f"Approve {tool}")
+        self.approve_btn.show()
+        self.deny_btn.show()
 
-        threading.Thread(target=_run, daemon=True).start()
+    def _resolve_approval(self, approve: bool) -> None:
+        approval_id = self.pending_approval
+        self.pending_approval = None
+        self.approve_btn.hide()
+        self.deny_btn.hide()
+        if not approval_id:
+            return
+        if approve:
+            threading.Thread(target=self.engine.approve, args=(approval_id,), daemon=True).start()
+        else:
+            self.engine.deny(approval_id)
+            self._append("Maren", "Dropped it.", who="maren")
 
     # initiative -----------------------------------------------------------
     def _maybe_initiate(self) -> None:

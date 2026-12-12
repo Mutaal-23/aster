@@ -10,6 +10,7 @@ class Bridge(QObject):
     started = Signal(str)
     ended = Signal(str, str)  # text, model
     status = Signal(str)
+    approval = Signal(str, str)  # tool, approval_id
 
     def __init__(self, bus) -> None:
         super().__init__()
@@ -17,6 +18,7 @@ class Bridge(QObject):
         bus.subscribe("turn.started", self._started)
         bus.subscribe("turn.ended", self._ended)
         bus.subscribe("turn.status", self._status)
+        bus.subscribe("approval.requested", self._approval)
 
     def _token(self, event) -> None:
         self.token.emit(str(event.data.get("text", "")))
@@ -29,6 +31,11 @@ class Bridge(QObject):
 
     def _status(self, event) -> None:
         self.status.emit(str(event.data.get("stage", "")))
+
+    def _approval(self, event) -> None:
+        self.approval.emit(
+            str(event.data.get("tool", "")), str(event.data.get("approval_id", ""))
+        )
 
 
 class TurnWorker(QThread):

@@ -26,6 +26,7 @@ class PromptContext:
     facts: dict[str, str] = field(default_factory=dict)
     tasks: list[dict] = field(default_factory=list)
     recall: list[str] = field(default_factory=list)
+    tools: list[dict] = field(default_factory=list)
     scene: str = ""
     max_words: int = 120
 
@@ -48,6 +49,17 @@ def system_block(ctx: PromptContext) -> str:
     if ctx.facts:
         lines = "\n".join(f"- {k}: {v}" for k, v in list(ctx.facts.items())[:20])
         parts.append(f"[what you know about him]\n{lines}")
+
+    if ctx.tools:
+        lines = "\n".join(
+            f"- {t['name']}({', '.join(t.get('args', []))}) — {t['description']}"
+            for t in ctx.tools[:12]
+        )
+        parts.append(
+            "[tools]\n" + lines + "\n"
+            "To use one, reply with only a JSON object: "
+            '{"tool": "name", "args": {...}}. Otherwise answer normally.'
+        )
 
     if ctx.recall:
         lines = "\n".join(f"- {r}" for r in ctx.recall[:5])
