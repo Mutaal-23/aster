@@ -7,6 +7,7 @@ renderer stays swappable: anything that returns WAV bytes works.
 from __future__ import annotations
 
 import io
+import os
 import threading
 import wave
 from dataclasses import dataclass
@@ -39,12 +40,25 @@ class PiperSynth:
         self._voice = None
         self._lock = threading.Lock()
 
+    def _candidates(self) -> list[Path]:
+        dirs: list[Path] = []
+        env_dir = os.environ.get("ASTER_VOICE_DIR")
+        if env_dir:
+            dirs.append(Path(env_dir))
+        dirs.extend([self.config.model_path.parent, DEFAULT_MODEL.parent])
+        names = [self.config.model_path.name, DEFAULT_MODEL.name, FALLBACK_MODEL.name]
+        seen: list[Path] = []
+        for d in dirs:
+            for n in names:
+                p = d / n
+                if p not in seen:
+                    seen.append(p)
+        return seen
+
     def _load(self):
         if self._voice is not None:
             return self._voice
-        path = self.config.model_path
-        if not path.exists() and FALLBACK_MODEL.exists():
-            path = FALLBACK_MODEL
+        path = next((p for p in self._candidates() if p.exists()), self.config.model_path)
         if not path.exists():
             raise VoiceUnavailable(f"no voice model at {path}")
         try:

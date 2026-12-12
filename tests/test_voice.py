@@ -13,6 +13,8 @@ def test_unavailable_voice_raises(tmp_path, monkeypatch):
     import aster.engine.voice as voice
 
     monkeypatch.setattr(voice, "FALLBACK_MODEL", tmp_path / "also-missing.onnx")
+    monkeypatch.setattr(voice, "DEFAULT_MODEL", tmp_path / "missing.onnx")
+    monkeypatch.setenv("ASTER_VOICE_DIR", str(tmp_path))
     synth = PiperSynth(VoiceConfig(model_path=tmp_path / "missing.onnx"))
     with pytest.raises(VoiceUnavailable):
         synth.speak("hi")

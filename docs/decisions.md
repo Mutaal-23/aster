@@ -31,9 +31,14 @@ No HTTP between UI and engine; no localhost. Alternative rejected: Electron/Taur
 webview (heavier, no native audio/desktop APIs), and separate engine service
 (memory and startup cost for no benefit at this size).
 
-**D-005 — Nuitka one-folder packaging.**
-`tar.xz` on Linux, `zip` on Windows, launcher included, no root, no system
-package. Same model as the previous project, which worked.
+**D-005 — Portable tree, offline bootstrap (supersedes Nuitka).**
+`scripts/package.sh` stages `src/`, `persona/`, runtime wheels and voice models
+into one directory and archives it (`tar.zst`). `bootstrap.sh` creates the venv
+offline from the bundled wheels; `run.sh` starts the app. No root, no network on
+first run. Measured: 290 MB archive, bootstraps and imports cleanly on a clean
+directory, Piper synthesises from `./voices`. Nuitka was dropped as unproven and
+slow to iterate; the portable tree is testable today. Windows: same script with
+`.zip` output, unverified.
 
 **D-006 — SQLite + FTS5, local embeddings.**
 WAL mode, versioned migrations. Recall = FTS5 + local `fastembed` vectors fused
