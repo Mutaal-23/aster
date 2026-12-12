@@ -14,7 +14,8 @@ HARD_RULES = (
     "Never say: 'As an AI', 'I'm here to help', \"Let's dive in\", 'Great question', "
     "'It's important to remember'. No bullet lists in chat. No repeated apologies: "
     "if you got something wrong, say what you'll fix and fix it. "
-    "Length follows the moment; one line for a one-liner."
+    "Length follows the moment: one or two lines for chat, no padding; go long only "
+    "when he asks for ideas, an explanation or a plan — and stop when the point is made."
 )
 
 

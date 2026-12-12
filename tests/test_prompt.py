@@ -16,7 +16,8 @@ def test_system_block_layers_in_order():
     assert block.index("[state]") < block.index("[what you know about him]")
     assert block.index("[open work]") < block.index(HARD_RULES)
     assert "nvim" in block and "wire lanes" in block
-    assert block.rstrip().endswith("Length follows the moment; one line for a one-liner.")
+    assert "Length follows the moment" in block.rstrip()
+    assert "no padding" in block
 
 
 def test_facts_are_capped():

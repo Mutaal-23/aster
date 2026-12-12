@@ -22,6 +22,11 @@ WORK_WORDS = (
     "add a", "change the", "optimi", "migrate", "test fails", "traceback",
 )
 CONFLICT_WORDS = ("stupid", "useless", "shut up", "annoying", "wrong again")
+LONG_INTENT = (
+    "ideas", "explain", "how do", "how does", "why ", "compare", "plan", "step by step",
+    "options", "design", "architecture", "debug", "review", "summarise", "summarize",
+    "write a", "break down", "trade-off", "tradeoff", "teach me", "walk me through",
+)
 
 
 @dataclass
@@ -39,6 +44,18 @@ class Reflex:
 def _hit(text: str, words: tuple[str, ...]) -> bool:
     low = text.lower()
     return any(word in low for word in words)
+
+
+def length_budget(text: str, willingness: float = 0.85) -> int:
+    """Short by default; long only when the question actually asks for depth."""
+    low = text.lower()
+    wants_depth = any(word in low for word in LONG_INTENT) or "?" in low and len(text) > 60
+    base = 260 if wants_depth else 70
+    if willingness < 0.35:
+        return 25
+    if willingness < 0.6:
+        return min(base, 60)
+    return base
 
 
 def classify(text: str) -> Reflex:

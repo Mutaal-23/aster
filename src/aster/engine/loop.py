@@ -10,7 +10,7 @@ from .editor import edit
 from .events import EventBus
 from .lanes import FakeLane, Lane, LaneError
 from .prompt import PromptContext, build_messages, system_block
-from .reflex import Reflex, classify
+from .reflex import Reflex, classify, length_budget
 from .state import Mood, StateEngine
 from .store import Store
 
@@ -59,7 +59,7 @@ class Engine:
     def prepare(self, text: str, session_id: str = "main") -> tuple[Reflex, str, list[dict]]:
         reflex = classify(text)
         self.state.appraise(down=reflex.down, stalled=reflex.stalled, conflict=reflex.conflict)
-        max_words = self.state.length_budget()
+        max_words = length_budget(text, self.state.mood.willingness)
         ctx = PromptContext(
             persona_card=self.persona_block,
             mood=self.state.mood,
@@ -92,7 +92,7 @@ class Engine:
                 for delta in self.lane.stream(  # type: ignore[attr-defined]
                     system=system,
                     messages=messages,
-                    max_words=self.state.length_budget(),
+                    max_words=length_budget(text, self.state.mood.willingness),
                     mode=reflex.mode,
                 ):
                     if first_token_ms is None:
@@ -115,7 +115,7 @@ class Engine:
                 result = self.lane.reply(
                     system=system,
                     messages=messages,
-                    max_words=self.state.length_budget(),
+                    max_words=length_budget(text, self.state.mood.willingness),
                     mode=reflex.mode,
                 )
                 raw, model = result.text, result.model
@@ -123,7 +123,7 @@ class Engine:
             self.store.log("lane_error", str(exc)[:200])
             raw, model = "…my connection just dropped. Say that again?", "error"
 
-        edited = edit(raw, max_words=self.state.length_budget())
+        edited = edit(raw, max_words=length_budget(text, self.state.mood.willingness))
         if edited.reasons:
             self.store.log("edit", ",".join(edited.reasons))
         if not edited.text:

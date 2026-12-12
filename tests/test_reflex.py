@@ -23,3 +23,23 @@ def test_stalling_and_conflict_detected():
 
 def test_plain_chat_is_say():
     assert classify("hey").mode == "say"
+
+
+def test_budget_is_short_for_chat():
+    from aster.engine.reflex import length_budget
+
+    assert length_budget("hey") <= 70
+    assert length_budget("how was your day") <= 70
+
+
+def test_budget_expands_when_depth_is_asked_for():
+    from aster.engine.reflex import length_budget
+
+    assert length_budget("got any ideas for a rag demo project") >= 200
+    assert length_budget("explain how raft works") >= 200
+
+
+def test_low_willingness_overrides_depth():
+    from aster.engine.reflex import length_budget
+
+    assert length_budget("explain raft in detail", willingness=0.2) == 25

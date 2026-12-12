@@ -164,3 +164,10 @@ Measured cost per trivial call: `subq-savant-1.4-free` reports
 reports an allowance charge (~2.5e-05 for 100 tokens) and spends
 reasoning tokens even at low effort. Credentials live in
 `~/.config/aster/env` (mode 600, never committed).
+
+**D-027 — Length is intent-driven, not fixed.**
+A turn's word budget comes from the request, not a constant: ~25 when willingness
+is low, ~70 for chat, ~260 when the owner asks for ideas, an explanation or a
+plan. The prompt states the same rule so the model does not pad or truncate.
+Measured after the change: "hey" → 5 words, "got any ideas for a rag demo
+project" → 226 words, both without clamping artefacts.
