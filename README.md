@@ -50,4 +50,29 @@ tests/
 
 ## Dev
 
-Nothing to run yet. Skeleton lands with the first code commit.
+```bash
+uv venv --python 3.12 .venv
+# install deps from the local wheel cache (see scripts/install_deps.sh)
+scripts/run.sh                     # opens the window
+.venv/bin/python -m pytest -q      # 59 tests
+PYTHONPATH=src .venv/bin/python scripts/check_lane.py   # verifies the API lane
+```
+
+Credentials live in `~/.config/aster/env` (mode 600, never committed):
+
+```
+OPENCODE_GO_BASE_URL=https://opencode.ai/zen/go/v1
+OPENCODE_GO_API_KEY=...
+```
+
+Without a key the app runs on a fake lane, so nothing can spend money by accident.
+
+Environment knobs:
+
+| Variable | Meaning |
+| --- | --- |
+| `ASTER_VOICE_MODEL` | model for chat/voice turns (default `subq-savant-1.4-free`) |
+| `ASTER_BRAIN_MODEL` | model for reasoning turns (default `deepseek-v4.1-flash`) |
+| `ASTER_INITIATIVE_SECONDS` | idle seconds before she may speak first; `0` disables |
+
+Data lives in `~/.local/share/aster/aster.db`.

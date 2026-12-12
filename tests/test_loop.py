@@ -44,3 +44,19 @@ def test_empty_reply_logs_a_miss(tmp_path):
     engine = make_engine(tmp_path, canned="I'm so sorry.")
     engine.respond("hi")
     assert engine.store.misses()
+
+
+def test_initiative_needs_open_work(tmp_path):
+    engine = make_engine(tmp_path)
+    assert engine.initiate() is None
+
+
+def test_initiative_speaks_when_a_task_is_open(tmp_path):
+    engine = make_engine(tmp_path, canned="Still stuck on the migration?")
+    engine.store.add_task("ship prototype", "wire the lane")
+    result = engine.initiate()
+    assert result is not None
+    assert result.mode == "initiative"
+    rows = engine.store.recent_messages("main")
+    assert rows[-1]["role"] == "assistant"
+    assert "migration" in rows[-1]["text"]
