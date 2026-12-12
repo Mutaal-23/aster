@@ -6,12 +6,13 @@ One file, WAL, versioned migrations. No ORM.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS: list[str] = [
     """
@@ -61,6 +62,22 @@ MIGRATIONS: list[str] = [
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
+    """,
+    # v2: keyword recall over the journal
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS journal_fts USING fts5(
+        text, content='journal', content_rowid='id'
+    );
+    CREATE TRIGGER IF NOT EXISTS journal_ai AFTER INSERT ON journal BEGIN
+        INSERT INTO journal_fts(rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS journal_ad AFTER DELETE ON journal BEGIN
+        INSERT INTO journal_fts(journal_fts, rowid, text) VALUES('delete', old.id, old.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS journal_au AFTER UPDATE ON journal BEGIN
+        INSERT INTO journal_fts(journal_fts, rowid, text) VALUES('delete', old.id, old.text);
+        INSERT INTO journal_fts(rowid, text) VALUES (new.id, new.text);
+    END;
     """,
 ]
 
@@ -129,6 +146,26 @@ class Store:
                 "INSERT INTO journal(text, importance, ts) VALUES (?,?,?)",
                 (text, importance, time.time()),
             )
+
+    def recall(self, query: str, limit: int = 5) -> list[str]:
+        """Keyword recall over the journal. FTS5 first, LIKE as fallback."""
+        terms = [t for t in re.split(r"\W+", query.lower()) if len(t) > 2][:8]
+        if not terms:
+            return []
+        try:
+            rows = self.conn.execute(
+                "SELECT j.text FROM journal_fts f JOIN journal j ON j.id = f.rowid "
+                "WHERE journal_fts MATCH ? ORDER BY rank LIMIT ?",
+                (" OR ".join(terms), limit),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        if not rows:
+            rows = self.conn.execute(
+                "SELECT text FROM journal WHERE text LIKE ? ORDER BY id DESC LIMIT ?",
+                (f"%{query.strip()}%", limit),
+            ).fetchall()
+        return [r["text"] for r in rows]
 
     # ledger ---------------------------------------------------------------
     def log(self, kind: str, detail: str) -> None:

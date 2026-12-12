@@ -65,6 +65,7 @@ class Engine:
             mood=self.state.mood,
             facts=self.store.facts(),
             tasks=self.store.open_tasks(),
+            recall=self.store.recall(text),
             scene=self.scene,
             max_words=max_words,
         )
@@ -82,14 +83,32 @@ class Engine:
         self.store.add_message(session_id, "user", text)
         self.bus.emit("turn.status", session_id, stage="thinking", mode=reflex.mode)
 
+        model = "error"
+        raw = ""
+        first_token_ms: int | None = None
         try:
-            result = self.lane.reply(
-                system=system,
-                messages=messages,
-                max_words=self.state.length_budget(),
-                mode=reflex.mode,
-            )
-            raw, model = result.text, result.model
+            if hasattr(self.lane, "stream"):
+                chunks: list[str] = []
+                for delta in self.lane.stream(  # type: ignore[attr-defined]
+                    system=system,
+                    messages=messages,
+                    max_words=self.state.length_budget(),
+                    mode=reflex.mode,
+                ):
+                    if first_token_ms is None:
+                        first_token_ms = int((time.perf_counter() - started) * 1000)
+                    chunks.append(delta)
+                    self.bus.emit("turn.token", session_id, text=delta)
+                raw = "".join(chunks)
+                model = getattr(self.lane, "voice_model", "stream")
+            else:
+                result = self.lane.reply(
+                    system=system,
+                    messages=messages,
+                    max_words=self.state.length_budget(),
+                    mode=reflex.mode,
+                )
+                raw, model = result.text, result.model
         except LaneError as exc:
             self.store.log("lane_error", str(exc)[:200])
             raw, model = "…my connection just dropped. Say that again?", "error"
@@ -112,5 +131,6 @@ class Engine:
             model=model,
             mode=reflex.mode,
             latency_ms=latency_ms,
+            first_token_ms=first_token_ms,
         )
         return TurnResult(edited.text, reflex.mode, model, edited.reasons, latency_ms)

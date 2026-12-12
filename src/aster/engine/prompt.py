@@ -24,6 +24,7 @@ class PromptContext:
     mood: Mood | None = None
     facts: dict[str, str] = field(default_factory=dict)
     tasks: list[dict] = field(default_factory=list)
+    recall: list[str] = field(default_factory=list)
     scene: str = ""
     max_words: int = 120
 
@@ -46,6 +47,10 @@ def system_block(ctx: PromptContext) -> str:
     if ctx.facts:
         lines = "\n".join(f"- {k}: {v}" for k, v in list(ctx.facts.items())[:20])
         parts.append(f"[what you know about him]\n{lines}")
+
+    if ctx.recall:
+        lines = "\n".join(f"- {r}" for r in ctx.recall[:5])
+        parts.append(f"[you remember]\n{lines}")
 
     if ctx.tasks:
         lines = "\n".join(f"- {t['goal']} (next: {t['next_step'] or '—'})" for t in ctx.tasks[:5])

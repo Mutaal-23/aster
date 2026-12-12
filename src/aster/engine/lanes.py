@@ -55,6 +55,7 @@ class FakeLane:
 
 
 Transport = Callable[[dict[str, Any]], dict[str, Any]]
+StreamTransport = Callable[[dict[str, Any]], Any]
 
 
 def _urllib_transport(
@@ -87,6 +88,35 @@ def _urllib_transport(
     return send
 
 
+def _urllib_stream(base_url: str, api_key: str, timeout: float, session_id: str = ""):
+    def lines(payload: dict[str, Any]):
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "User-Agent": "aster/0.1 (python-urllib)",
+        }
+        if session_id:
+            headers["x-opencode-session"] = session_id
+        request = urllib.request.Request(
+            f"{base_url.rstrip('/')}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            response = urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise LaneError(f"HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise LaneError(f"lane unreachable: {exc}") from exc
+        with response:
+            for raw in response:
+                yield raw.decode("utf-8", "replace")
+    return lines
+
+
 class HTTPLane:
     """One OpenAI-compatible endpoint. Non-streaming for now; streaming lands with voice."""
 
@@ -100,6 +130,7 @@ class HTTPLane:
         timeout: float = 60.0,
         transport: Transport | None = None,
         session_id: str | None = None,
+        stream_transport: StreamTransport | None = None,
     ) -> None:
         self.api_key = api_key
         self.voice_model = voice_model
@@ -108,21 +139,15 @@ class HTTPLane:
         self.transport = transport or _urllib_transport(
             base_url, api_key, timeout, self.session_id
         )
+        self.stream_transport = stream_transport or (
+            _urllib_stream(base_url, api_key, timeout, self.session_id) if transport is None else None
+        )
 
     def reply(
         self, *, system: str, messages: list[dict[str, str]], max_words: int, mode: str = "say"
     ) -> LaneResult:
         model = self.brain_model if mode == "think" else self.voice_model
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": [{"role": "system", "content": system}, *messages],
-            "temperature": 0.85,
-            "top_p": 0.9,
-            "max_tokens": max(64, min(900, int(max_words * 2.2))),
-        }
-        if mode == "think":
-            payload["reasoning_effort"] = "low"
-        data = self.transport(payload)
+        data = self.transport(self._payload(system, messages, max_words, mode))
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
@@ -133,6 +158,49 @@ class HTTPLane:
             mode=mode,
             usage=data.get("usage") or {},
         )
+
+    def _payload(
+        self, system: str, messages: list[dict[str, str]], max_words: int, mode: str
+    ) -> dict[str, Any]:
+        model = self.brain_model if mode == "think" else self.voice_model
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "temperature": 0.85,
+            "top_p": 0.9,
+            "max_tokens": max(64, min(900, int(max_words * 2.2))),
+        }
+        if mode == "think":
+            payload["reasoning_effort"] = "low"
+        return payload
+
+    # streaming ------------------------------------------------------------
+    def stream(
+        self, *, system: str, messages: list[dict[str, str]], max_words: int, mode: str = "say"
+    ):
+        """Yield text deltas. Falls back to one delta when streaming is unavailable."""
+        payload = self._payload(system, messages, max_words, mode)
+        payload["stream"] = True
+        if self.stream_transport is None:
+            yield self.reply(system=system, messages=messages, max_words=max_words, mode=mode).text
+            return
+        for raw in self.stream_transport(payload):
+            line = raw.strip()
+            if not line or not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            try:
+                delta = chunk["choices"][0].get("delta", {}).get("content")
+            except (KeyError, IndexError, TypeError):
+                continue
+            if delta:
+                yield delta
 
 
 def load_env_file(path: str | Path | None = None) -> None:

@@ -41,3 +41,19 @@ def test_meta_upsert(tmp_path):
     store.set_meta("mood", '{"valence": 0.4}')
     assert store.get_meta("mood") == '{"valence": 0.4}'
     store.close()
+
+
+def test_recall_finds_journal_entries(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.journal("the build kept failing on migrations")
+    store.journal("ordered chai and watched the rain")
+    hits = store.recall("why is the build failing")
+    assert hits and "build" in hits[0]
+    store.close()
+
+
+def test_recall_is_empty_for_short_queries(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.journal("something")
+    assert store.recall("a b") == []
+    store.close()

@@ -93,3 +93,26 @@ def test_env_file_is_loaded_without_overriding(monkeypatch, tmp_path):
     monkeypatch.delenv("OPENCODE_GO_BASE_URL", raising=False)
     lane = lane_from_env(env)
     assert isinstance(lane, HTTPLane)
+
+
+def test_stream_yields_deltas_from_sse():
+    lines = [
+        'data: {"choices":[{"delta":{"content":"Fair"}}]}',
+        "",
+        'data: {"choices":[{"delta":{"content":" enough."}}]}',
+        "data: [DONE]",
+    ]
+    lane = HTTPLane(api_key="k", transport=lambda p: completion(), stream_transport=lambda p: iter(lines))
+    out = "".join(lane.stream(system="s", messages=[], max_words=20))
+    assert out == "Fair enough."
+
+
+def test_stream_falls_back_without_transport():
+    lane = HTTPLane(api_key="k", transport=lambda p: completion("fallback"))
+    assert "".join(lane.stream(system="s", messages=[], max_words=20)) == "fallback"
+
+
+def test_stream_ignores_bad_lines():
+    lines = ["nonsense", "data: {broken", 'data: {"choices":[{"delta":{"content":"ok"}}]}']
+    lane = HTTPLane(api_key="k", transport=lambda p: completion(), stream_transport=lambda p: iter(lines))
+    assert "".join(lane.stream(system="s", messages=[], max_words=20)) == "ok"
