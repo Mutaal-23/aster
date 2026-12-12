@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from .engine.lanes import lane_from_env
 from .engine.loop import Engine
 from .engine.store import Store
 from .ui.window import Window
@@ -26,7 +27,7 @@ def load_persona_block() -> str:
 
 def build_engine() -> Engine:
     store = Store(data_dir() / "aster.db")
-    return Engine(store=store, persona_block=load_persona_block())
+    return Engine(store=store, lane=lane_from_env(), persona_block=load_persona_block())
 
 
 def main() -> int:

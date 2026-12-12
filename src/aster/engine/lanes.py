@@ -11,13 +11,16 @@ import json
 import os
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
-VOICE_MODEL = "opencode-go/subq-savant-1.4-free"
-BRAIN_MODEL = "opencode-go/deepseek-v4.1-flash"
-DEFAULT_BASE_URL = "https://opencode.ai/api/v1"
+VOICE_MODEL = "subq-savant-1.4-free"
+BRAIN_MODEL = "deepseek-v4.1-flash"
+DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
+ENV_FILE = Path.home() / ".config" / "aster" / "env"
 
 
 class LaneError(RuntimeError):
@@ -54,15 +57,22 @@ class FakeLane:
 Transport = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def _urllib_transport(base_url: str, api_key: str, timeout: float) -> Transport:
+def _urllib_transport(
+    base_url: str, api_key: str, timeout: float, session_id: str = ""
+) -> Transport:
     def send(payload: dict[str, Any]) -> dict[str, Any]:
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "aster/0.1 (python-urllib)",
+        }
+        if session_id:
+            headers["x-opencode-session"] = session_id
         request = urllib.request.Request(
             f"{base_url.rstrip('/')}/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             method="POST",
         )
         try:
@@ -89,11 +99,15 @@ class HTTPLane:
         brain_model: str = BRAIN_MODEL,
         timeout: float = 60.0,
         transport: Transport | None = None,
+        session_id: str | None = None,
     ) -> None:
         self.api_key = api_key
         self.voice_model = voice_model
         self.brain_model = brain_model
-        self.transport = transport or _urllib_transport(base_url, api_key, timeout)
+        self.session_id = session_id or uuid.uuid4().hex
+        self.transport = transport or _urllib_transport(
+            base_url, api_key, timeout, self.session_id
+        )
 
     def reply(
         self, *, system: str, messages: list[dict[str, str]], max_words: int, mode: str = "say"
@@ -106,6 +120,8 @@ class HTTPLane:
             "top_p": 0.9,
             "max_tokens": max(64, min(900, int(max_words * 2.2))),
         }
+        if mode == "think":
+            payload["reasoning_effort"] = "low"
         data = self.transport(payload)
         try:
             text = data["choices"][0]["message"]["content"] or ""
@@ -119,14 +135,36 @@ class HTTPLane:
         )
 
 
-def lane_from_env() -> Lane:
+def load_env_file(path: str | Path | None = None) -> None:
+    """Read key=value pairs without overriding the real environment."""
+    file = Path(path) if path is not None else ENV_FILE
+    if not file.exists():
+        return
+    for raw in file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+def lane_from_env(env_file: str | Path | None = None) -> Lane:
     """Configured lane if a key exists, otherwise a fake one."""
-    key = os.environ.get("ASTER_LANE_API_KEY") or os.environ.get("OPENCODE_API_KEY")
+    load_env_file(env_file)
+    key = (
+        os.environ.get("ASTER_LANE_API_KEY")
+        or os.environ.get("OPENCODE_GO_API_KEY")
+        or os.environ.get("OPENCODE_API_KEY")
+    )
     if not key:
         return FakeLane()
     return HTTPLane(
         api_key=key,
-        base_url=os.environ.get("ASTER_LANE_BASE_URL", DEFAULT_BASE_URL),
+        base_url=(
+            os.environ.get("ASTER_LANE_BASE_URL")
+            or os.environ.get("OPENCODE_GO_BASE_URL")
+            or DEFAULT_BASE_URL
+        ),
         voice_model=os.environ.get("ASTER_VOICE_MODEL", VOICE_MODEL),
         brain_model=os.environ.get("ASTER_BRAIN_MODEL", BRAIN_MODEL),
     )

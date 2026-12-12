@@ -149,3 +149,18 @@ same way every time.
 **D-025 — Naming.**
 Project **Aster**, agent **Maren**. Private repo `Mutaal-23/aster`. Old
 XeRa-2.0 is archived, not deleted.
+
+**D-026 — OpenCode Go endpoint and model ids (measured 2026-12-12).**
+Base URL `https://opencode.ai/zen/go/v1`, OpenAI-compatible
+`/chat/completions`. Three facts found by testing, not docs:
+- Model ids must be **bare** (`deepseek-v4.1-flash`, `subq-savant-1.4-free`);
+  the `opencode-go/` prefix is rejected as "not included in OpenCode Go".
+- Cloudflare rejects the default urllib User-Agent with HTTP 403 (code 1010);
+  a real UA is required.
+- The API requires an `x-opencode-session` header or returns
+  `MissingSessionID`.
+Measured cost per trivial call: `subq-savant-1.4-free` reports
+`list_cost: 0` and `allowance: 0` (billed as free); `deepseek-v4.1-flash`
+reports an allowance charge (~2.5e-05 for 100 tokens) and spends
+reasoning tokens even at low effort. Credentials live in
+`~/.config/aster/env` (mode 600, never committed).

@@ -74,12 +74,22 @@ def test_malformed_completion_raises():
         lane.reply(system="s", messages=[], max_words=10)
 
 
-def test_no_key_means_fake_lane(monkeypatch):
-    monkeypatch.delenv("ASTER_LANE_API_KEY", raising=False)
-    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
-    assert isinstance(lane_from_env(), FakeLane)
+def test_no_key_means_fake_lane(monkeypatch, tmp_path):
+    for var in ("ASTER_LANE_API_KEY", "OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    missing = tmp_path / "absent.env"
+    assert isinstance(lane_from_env(missing), FakeLane)
 
 
-def test_key_selects_http_lane(monkeypatch):
+def test_key_selects_http_lane(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTER_LANE_API_KEY", "k")
-    assert isinstance(lane_from_env(), HTTPLane)
+    assert isinstance(lane_from_env(tmp_path / "absent.env"), HTTPLane)
+
+
+def test_env_file_is_loaded_without_overriding(monkeypatch, tmp_path):
+    env = tmp_path / "env"
+    env.write_text("OPENCODE_GO_API_KEY=from_file\nOPENCODE_GO_BASE_URL=https://x/v1\n")
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_GO_BASE_URL", raising=False)
+    lane = lane_from_env(env)
+    assert isinstance(lane, HTTPLane)
