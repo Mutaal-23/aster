@@ -1,56 +1,27 @@
-"""Turn loop. One paid model call per turn lives here eventually (D-019).
-
-For now the pipeline is real except the lane: reflex -> state -> lane -> editor
--> store -> events. The FakeLane keeps the whole path testable offline.
-"""
+"""Turn loop (D-019): reflex -> state -> lane -> editor -> store -> events."""
 
 from __future__ import annotations
 
 import json
 import time
 from dataclasses import dataclass
-from typing import Protocol
 
 from .editor import edit
 from .events import EventBus
+from .lanes import FakeLane, Lane, LaneError
+from .prompt import PromptContext, build_messages, system_block
+from .reflex import Reflex, classify
 from .state import Mood, StateEngine
 from .store import Store
-
-
-class Lane(Protocol):
-    def reply(self, *, system: str, messages: list[dict[str, str]], max_words: int) -> str: ...
-
-
-class FakeLane:
-    """Deterministic stand-in used by tests and the offline shell."""
-
-    def __init__(self, canned: str = "Fair enough.") -> None:
-        self.canned = canned
-
-    def reply(self, *, system: str, messages: list[dict[str, str]], max_words: int) -> str:
-        return self.canned
 
 
 @dataclass
 class TurnResult:
     text: str
+    mode: str
+    model: str
     reasons: list[str]
-    mood: dict[str, float]
     latency_ms: int
-
-
-DOWN_WORDS = ("exhausted", "drained", "rough day", "tired", "fed up", "burnt out")
-STALL_WORDS = ("should i", "maybe i", "not sure", "keep going back", "thinking about")
-
-
-def _looks_down(text: str) -> bool:
-    low = text.lower()
-    return any(word in low for word in DOWN_WORDS)
-
-
-def _looks_stalled(text: str) -> bool:
-    low = text.lower()
-    return any(word in low for word in STALL_WORDS)
 
 
 class Engine:
@@ -61,12 +32,14 @@ class Engine:
         lane: Lane | None = None,
         state: StateEngine | None = None,
         persona_block: str = "",
+        scene: str = "",
     ) -> None:
         self.store = store
         self.bus = bus or EventBus()
         self.lane = lane or FakeLane()
         self.state = state or self._load_state()
         self.persona_block = persona_block
+        self.scene = scene
 
     # state persistence -----------------------------------------------------
     def _load_state(self) -> StateEngine:
@@ -83,37 +56,61 @@ class Engine:
         self.store.set_meta("mood", json.dumps(self.state.mood.as_dict()))
 
     # turn ------------------------------------------------------------------
+    def prepare(self, text: str, session_id: str = "main") -> tuple[Reflex, str, list[dict]]:
+        reflex = classify(text)
+        self.state.appraise(down=reflex.down, stalled=reflex.stalled, conflict=reflex.conflict)
+        max_words = self.state.length_budget()
+        ctx = PromptContext(
+            persona_card=self.persona_block,
+            mood=self.state.mood,
+            facts=self.store.facts(),
+            tasks=self.store.open_tasks(),
+            scene=self.scene,
+            max_words=max_words,
+        )
+        history = self.store.recent_messages(session_id, limit=8)
+        return reflex, system_block(ctx), build_messages(history, text)
+
     def respond(self, text: str, session_id: str = "main") -> str:
+        return self.turn(text, session_id).text
+
+    def turn(self, text: str, session_id: str = "main") -> TurnResult:
         started = time.perf_counter()
         self.bus.emit("turn.started", session_id, text=text)
 
-        down = _looks_down(text)
-        stalled = _looks_stalled(text)
-        self.state.appraise(down=down, stalled=stalled)
+        reflex, system, messages = self.prepare(text, session_id)
         self.store.add_message(session_id, "user", text)
+        self.bus.emit("turn.status", session_id, stage="thinking", mode=reflex.mode)
 
-        max_words = self.state.length_budget()
-        system = "\n".join(
-            part for part in (self.persona_block, f"[state] {self.state.mood.describe()}") if part
-        )
-        history = [
-            {"role": m["role"], "content": m["text"]}
-            for m in self.store.recent_messages(session_id, limit=8)
-        ]
+        try:
+            result = self.lane.reply(
+                system=system,
+                messages=messages,
+                max_words=self.state.length_budget(),
+                mode=reflex.mode,
+            )
+            raw, model = result.text, result.model
+        except LaneError as exc:
+            self.store.log("lane_error", str(exc)[:200])
+            raw, model = "…my connection just dropped. Say that again?", "error"
 
-        self.bus.emit("turn.status", session_id, stage="thinking")
-        raw = self.lane.reply(system=system, messages=history, max_words=max_words)
-
-        result = edit(raw, max_words=max_words)
-        if result.reasons:
-            self.store.log("edit", ",".join(result.reasons))
-        if not result.text:
+        edited = edit(raw, max_words=self.state.length_budget())
+        if edited.reasons:
+            self.store.log("edit", ",".join(edited.reasons))
+        if not edited.text:
             self.store.log("miss", "empty reply after editing")
-            result.text = "…hm."
+            edited.text = "…hm."
 
-        self.store.add_message(session_id, "assistant", result.text)
+        self.store.add_message(session_id, "assistant", edited.text, model=model, mode=reflex.mode)
         self.save_state()
 
         latency_ms = int((time.perf_counter() - started) * 1000)
-        self.bus.emit("turn.ended", session_id, text=result.text, latency_ms=latency_ms)
-        return result.text
+        self.bus.emit(
+            "turn.ended",
+            session_id,
+            text=edited.text,
+            model=model,
+            mode=reflex.mode,
+            latency_ms=latency_ms,
+        )
+        return TurnResult(edited.text, reflex.mode, model, edited.reasons, latency_ms)
