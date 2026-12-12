@@ -134,3 +134,43 @@ class Engine:
             first_token_ms=first_token_ms,
         )
         return TurnResult(edited.text, reflex.mode, model, edited.reasons, latency_ms)
+
+    # initiative ------------------------------------------------------------
+    def initiate(self, session_id: str = "main") -> TurnResult | None:
+        """She speaks first. Only when there is real open work to refer to."""
+        tasks = self.store.open_tasks()
+        if not tasks:
+            return None
+        started = time.perf_counter()
+        ctx = PromptContext(
+            persona_card=self.persona_block,
+            mood=self.state.mood,
+            facts=self.store.facts(),
+            tasks=tasks,
+            recall=[],
+            scene="nobody has spoken for a while; you are the one opening",
+            max_words=25,
+        )
+        messages = [
+            {
+                "role": "user",
+                "content": "(you are starting the conversation. one short line, nod to the open work, no greeting fluff)",
+            }
+        ]
+        try:
+            result = self.lane.reply(
+                system=system_block(ctx), messages=messages, max_words=25, mode="say"
+            )
+            raw, model = result.text, result.model
+        except LaneError as exc:
+            self.store.log("lane_error", str(exc)[:200])
+            return None
+        edited = edit(raw, max_words=25)
+        if not edited.text:
+            return None
+        self.store.add_message(session_id, "assistant", edited.text, model=model, mode="initiative")
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        self.bus.emit("turn.started", session_id, text="")
+        self.bus.emit("turn.ended", session_id, text=edited.text, model=model,
+                      mode="initiative", latency_ms=latency_ms)
+        return TurnResult(edited.text, "initiative", model, edited.reasons, latency_ms)
