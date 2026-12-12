@@ -158,6 +158,30 @@ def test_model_selection_is_cost_aware(tmp_path):
     engine._select_model("say", 70)
     assert lane.voice_model == FREE_FALLBACK
     engine._select_model("say", 260)
-    assert lane.voice_model == PAID_FALLBACK
+    assert lane.voice_model == FREE_FALLBACK
     engine._select_model("think", 70)
     assert lane.voice_model == BRAIN_MODEL
+
+
+class FlakyLane(PaidLane):
+    def __init__(self, fail_times=1):
+        super().__init__("subq-savant-1.4-free")
+        self.fail_times = fail_times
+
+    def reply(self, *, system, messages, max_words, mode="say"):
+        from aster.engine.lanes import LaneError, LaneResult
+
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise LaneError("free lane down")
+        return LaneResult(text="paid answer", model=self.voice_model)
+
+
+def test_free_lane_failure_falls_back_to_paid(tmp_path):
+    from aster.engine.lanes import PAID_FALLBACK
+
+    lane = FlakyLane()
+    engine = Engine(store=Store(tmp_path / "aster.db"), lane=lane)
+    text = engine.respond("hey")
+    assert text == "paid answer"
+    assert lane.voice_model == PAID_FALLBACK

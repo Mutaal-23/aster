@@ -132,7 +132,22 @@ class Engine:
                 self._record_usage(result)
         except LaneError as exc:
             self.store.log("lane_error", str(exc)[:200])
-            raw, model = "…my connection just dropped. Say that again?", "error"
+            # free lane unavailable: borrow the paid one so the turn still lands
+            if hasattr(self.lane, "force_model") and getattr(self.lane, "voice_model", "") == FREE_FALLBACK:
+                self.lane.force_model(PAID_FALLBACK)
+                try:
+                    retry = self.lane.reply(
+                        system=system,
+                        messages=messages,
+                        max_words=length_budget(text, self.state.mood.willingness),
+                        mode=reflex.mode,
+                    )
+                    raw, model = retry.text, retry.model
+                    self._record_usage(retry)
+                except LaneError:
+                    raw, model = "…my connection just dropped. Say that again?", "error"
+            else:
+                raw, model = "…my connection just dropped. Say that again?", "error"
 
         raw = self._maybe_tool(raw, session_id, reflex.mode, text)
 
@@ -175,10 +190,10 @@ class Engine:
         """
         if not hasattr(self.lane, "force_model"):
             return
+        # Free is the default for every chat turn, however long. Paid only when
+        # the free lane is unavailable (handled in the failure path).
         if mode == "think":
             self.lane.force_model(BRAIN_MODEL)
-        elif budget >= 150:
-            self.lane.force_model(PAID_FALLBACK)
         else:
             self.lane.force_model(FREE_FALLBACK)
 

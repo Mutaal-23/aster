@@ -185,9 +185,11 @@ project" → 226 words, both without clamping artefacts.
 carries reasoning but no content, which produced empty replies. So the free lane
 never streams. Measured cost of a paid long turn with the full persona block:
 ~$0.00036; short free turns cost $0.00. Routing:
-- chat (`say`, budget < 150): free lane, non-stream, ~2-3 s
-- long answers (budget >= 150): `glm-5.3-flash`, ~4-6 s, ~$0.0004
-- reasoning (`think`): `deepseek-v4.1-flash`
+- every chat turn (`say`), any length: the free lane, non-stream (~2 s short,
+  ~6-10 s for a long answer). Free is the default even when it is slower; the
+  free model is expected to be swapped when a better free one appears.
+- reasoning / planning (`think`): `deepseek-v4.1-flash`
+- if the free lane errors: one paid retry (`glm-5.3-flash`) so the turn still lands
 Every turn writes a `usage` row (real `list_cost` when reported, character-based
 estimate for streamed turns). `ASTER_DAILY_CAP_USD` (default 0.10) forces the
 free lane once the day's spend is reached.
