@@ -22,8 +22,15 @@ def data_dir() -> Path:
 
 
 def load_persona_block() -> str:
+    """Card first, then anchors. Anchors are the voice; the card is the rules."""
+    parts: list[str] = []
     card = PERSONA / "voice-card.md"
-    return card.read_text(encoding="utf-8") if card.exists() else ""
+    anchors = PERSONA / "anchors.md"
+    if card.exists():
+        parts.append(card.read_text(encoding="utf-8"))
+    if anchors.exists():
+        parts.append("[how you actually sound]\n" + anchors.read_text(encoding="utf-8"))
+    return "\n\n".join(parts)
 
 
 def build_engine() -> Engine:

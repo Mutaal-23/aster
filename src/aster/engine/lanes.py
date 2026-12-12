@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-VOICE_MODEL = "subq-savant-1.4-free"
+VOICE_MODEL = "glm-5.3-flash"
+FREE_FALLBACK = "subq-savant-1.4-free"
 BRAIN_MODEL = "deepseek-v4.1-flash"
 DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
 ENV_FILE = Path.home() / ".config" / "aster" / "env"

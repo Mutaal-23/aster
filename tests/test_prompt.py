@@ -31,3 +31,14 @@ def test_messages_append_user_once():
     assert len(msgs) == 1
     msgs = build_messages(history, "again")
     assert msgs[-1] == {"role": "user", "content": "again"}
+
+
+def test_anchors_sit_before_hard_rules():
+    ctx = PromptContext(
+        persona_card="You are Maren.\n\n[how you actually sound]\nYou: yo\nMaren: Nice.",
+        mood=Mood(),
+        max_words=60,
+    )
+    block = system_block(ctx)
+    assert "[how you actually sound]" in block
+    assert block.index("[how you actually sound]") < block.index(HARD_RULES)

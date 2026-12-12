@@ -90,8 +90,11 @@ Measured on 10 persona prompts with an identical card:
 - brain: reason, tools, execution: `opencode-go/deepseek-v4.1-flash` at low
   effort.
 - fallback for both: `deepseek-v4.1-flash`.
-Muse Ember 1.1 Free is region-blocked here. Single 10-prompt sample; revisit if
-quality drifts.
+Muse Ember 1.1 Free is region-blocked here. Models served only by providers that
+train on request data (`beam-contributor`, `iceman-contributor-free`) are refused
+by the account's privacy setting. Single 10-prompt sample for tone; latency
+measured separately on four candidates: glm-5.3-flash 1.5 s, minimax-m3.1-flash
+2.1 s, mimo-v2.6-flash 2.8 s, qwen3.8-flash 3.2 s.
 
 ---
 
