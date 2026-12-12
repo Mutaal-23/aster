@@ -1,0 +1,43 @@
+from aster.engine.store import SCHEMA_VERSION, Store
+
+
+def test_schema_version_recorded(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    store.close()
+
+
+def test_messages_roundtrip_in_order(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.add_message("s1", "user", "hey")
+    store.add_message("s1", "assistant", "back already?")
+    rows = store.recent_messages("s1")
+    assert [r["role"] for r in rows] == ["user", "assistant"]
+    assert rows[0]["text"] == "hey"
+    store.close()
+
+
+def test_facts_keep_one_current_value(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.remember("editor", "vscode")
+    store.remember("editor", "nvim")
+    assert store.facts() == {"editor": "nvim"}
+    store.close()
+
+
+def test_tasks_and_ledger(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    task_id = store.add_task("ship prototype", "write state schema")
+    assert task_id == 1
+    assert store.open_tasks()[0]["next_step"] == "write state schema"
+    store.log("miss", "read the wrong file")
+    assert store.misses()[0]["detail"] == "read the wrong file"
+    store.close()
+
+
+def test_meta_upsert(tmp_path):
+    store = Store(tmp_path / "aster.db")
+    store.set_meta("mood", '{"valence": 0.2}')
+    store.set_meta("mood", '{"valence": 0.4}')
+    assert store.get_meta("mood") == '{"valence": 0.4}'
+    store.close()
