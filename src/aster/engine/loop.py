@@ -99,8 +99,18 @@ class Engine:
                         first_token_ms = int((time.perf_counter() - started) * 1000)
                     chunks.append(delta)
                     self.bus.emit("turn.token", session_id, text=delta)
-                raw = "".join(chunks)
+                raw = "".join(chunks).strip()
                 model = getattr(self.lane, "voice_model", "stream")
+                if not raw:
+                    # the model spent its budget thinking and emitted nothing
+                    self.store.log("miss", "empty stream, retrying once")
+                    retry = self.lane.reply(
+                        system=system,
+                        messages=messages,
+                        max_words=max(200, self.state.length_budget()),
+                        mode=reflex.mode,
+                    )
+                    raw, model = retry.text, retry.model
             else:
                 result = self.lane.reply(
                     system=system,

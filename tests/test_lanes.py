@@ -65,7 +65,8 @@ def test_token_budget_tracks_word_budget():
         return completion()
 
     HTTPLane(api_key="k", transport=transport).reply(system="s", messages=[], max_words=60)
-    assert 64 <= sent["max_tokens"] <= 200
+    # reasoning tokens are billed inside this budget, so it must stay generous
+    assert 600 <= sent["max_tokens"] <= 1600
 
 
 def test_malformed_completion_raises():

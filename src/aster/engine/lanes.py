@@ -168,7 +168,9 @@ class HTTPLane:
             "messages": [{"role": "system", "content": system}, *messages],
             "temperature": 0.85,
             "top_p": 0.9,
-            "max_tokens": max(64, min(900, int(max_words * 2.2))),
+            # reasoning tokens count toward this budget; too small a budget
+            # produces an empty answer (measured: subq always thinks)
+            "max_tokens": max(700, min(1600, int(max_words * 6))),
         }
         if mode == "think":
             payload["reasoning_effort"] = "low"
