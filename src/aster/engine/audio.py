@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -16,6 +17,8 @@ _cache = Path.home() / ".cache" / "aster" / "tts"
 
 
 def _player() -> list[str] | None:
+    if sys.platform == "win32":
+        return []  # winsound plays the file directly
     for name, argv in PLAYERS:
         if shutil.which(name):
             return argv
@@ -40,7 +43,12 @@ def play_wav(data: bytes | None) -> threading.Thread | None:
             handle.write(data)
             path = handle.name
         try:
-            subprocess.run([*argv, path], check=False, timeout=120)
+            if sys.platform == "win32":
+                import winsound
+
+                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+            else:
+                subprocess.run([*argv, path], check=False, timeout=120)
         finally:
             Path(path).unlink(missing_ok=True)
 
